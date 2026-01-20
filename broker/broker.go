@@ -1,26 +1,16 @@
 package main
 
 import (
+	"Kafka_Practice/models"
+	"encoding/binary"
 	"encoding/json"
 	"io"
 	"log/slog"
 	"net"
 )
 
-type RequestType int
-
-const (
-	Produce RequestType = iota
-	Consume
-)
-
 type Broker struct {
 	AOL [][]byte
-}
-
-type BrokerRequest struct {
-	RequestType RequestType `json:"RequestType"`
-	Payload     []byte      `json:"Payload"` //depending on request type this will either be an entire message (Produce) or message offset (consume)
 }
 
 func main() {
@@ -50,14 +40,23 @@ func (b *Broker) HandleNewConn(conn net.Conn) {
 		//TODO error handling
 	}
 
-	var req BrokerRequest
+	var req models.BrokerRequest
 	json.Unmarshal(bytes, &req)
 
 	switch req.RequestType {
-	case Produce:
+	case models.Produce:
 		//TODO handle produce
-	case Consume:
+		b.AOL = append(b.AOL, req.Payload) //append new producer message to AOL
+		//TODO maybe give an ACK to producer
+	case models.Consume:
 		//TODO handle consume
+		offset := binary.BigEndian.Uint64(req.Payload)
+		consumedMessages := b.AOL[offset:]
+		bytes, err := json.Marshal(consumedMessages)
+		if err != nil {
+			//TODO error handling
+		}
+		conn.Write(bytes)
 	}
 
 }
