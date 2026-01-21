@@ -13,7 +13,16 @@ import (
 	"strconv"
 )
 
+type Consumer struct {
+	Offset int32
+}
+
 func main() {
+	c := Consumer{}
+	c.Start()
+}
+
+func (c *Consumer) Start() {
 	conn, err := net.Dial("tcp", ":8080")
 	if err != nil {
 		slog.Error("ERROR connecting to broker server", "err", err)
@@ -22,14 +31,28 @@ func main() {
 	slog.Info("new consumer has connected to message broker")
 	defer func() {
 		if v := recover(); v != nil {
-			CleanUpConsumer(conn)
+			c.CleanUpConsumer(conn)
 		}
 	}()
 
-	SendConsumerRequest(conn)
+	c.FetchConsumerOffset(conn)
+	c.SendConsumerRequest(conn)
 }
 
-func SendConsumerRequest(conn net.Conn) {
+func (c *Consumer) FetchConsumerOffset(conn net.Conn) {
+	conn.Write([]byte("Consumer1")) // hard coded consumer ID for development purposes
+
+	var consumerOffset int32
+	err := binary.Read(conn, binary.BigEndian, &consumerOffset)
+	if err != nil {
+		slog.Error("ERROR recieving consumer offset from message broker", "err", err)
+	}
+
+	fmt.Println("offset is", consumerOffset)
+	c.Offset = consumerOffset
+}
+
+func (c *Consumer) SendConsumerRequest(conn net.Conn) {
 	var messageLen int32
 	scanner := bufio.NewScanner(os.Stdin)
 	for scanner.Scan() {
@@ -57,18 +80,20 @@ func SendConsumerRequest(conn net.Conn) {
 		buf := make([]byte, messageLen)
 		io.ReadFull(conn, buf)
 
-		PrintMessages(buf)
+		c.PrintMessages(buf)
 	}
 }
 
-func PrintMessages(buf []byte) {
+func (c *Consumer) PrintMessages(buf []byte) {
 	var messages [][]byte
 	json.Unmarshal(buf, &messages)
+
+	fmt.Println("New messages recieved by broker for processing:")
 	for _, msg := range messages {
 		fmt.Println(string(msg))
 	}
 }
 
-func CleanUpConsumer(conn net.Conn) {
+func (c *Consumer) CleanUpConsumer(conn net.Conn) {
 	conn.Close()
 }

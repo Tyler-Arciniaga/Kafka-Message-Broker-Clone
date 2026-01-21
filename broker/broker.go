@@ -13,11 +13,11 @@ import (
 
 type Broker struct {
 	AOL             [][]byte
-	ConsumerOffsets map[net.Conn]int64
+	ConsumerOffsets map[string]int32
 }
 
 func main() {
-	b := Broker{AOL: [][]byte{}, ConsumerOffsets: make(map[net.Conn]int64)}
+	b := Broker{AOL: [][]byte{}, ConsumerOffsets: make(map[string]int32)}
 	b.StartBroker()
 }
 
@@ -43,7 +43,7 @@ func (b *Broker) StartBroker() {
 func (b *Broker) RebuildMemory() {
 	logContent, err := os.ReadFile("log.txt")
 	if err != nil {
-		slog.Error("ERROR reading log file for rebuild process", "err", err)
+		slog.Error("ERROR reading log file for rebuild process, file may not exist yet", "err", err)
 	}
 
 	messageStart := 0
@@ -54,13 +54,46 @@ func (b *Broker) RebuildMemory() {
 		}
 	}
 
-	for _, v := range b.AOL {
-		fmt.Println(string(v))
+	offsetContent, err := os.ReadFile("offsets.txt")
+	if err != nil {
+		slog.Error("ERROR reading log file for rebuild process, file may not exist yet", "err", err)
+	}
+
+	lineStart := 0
+	var consumerOffsetPair models.ConsumerOffsetPair
+	for i, v := range offsetContent {
+		if v == '\n' {
+			json.Unmarshal(offsetContent[lineStart:i], &consumerOffsetPair)
+			b.ConsumerOffsets[consumerOffsetPair.ConsumerID] = consumerOffsetPair.Offset
+			lineStart = i + 1
+		}
+	}
+
+}
+
+func (b *Broker) SendConsumerOffset(conn net.Conn, bytes []byte) {
+	consumerID := string(bytes)
+	fmt.Println(consumerID)
+	offset, ok := b.ConsumerOffsets[consumerID]
+	if !ok {
+		binary.Write(conn, binary.BigEndian, int32(0))
+		fmt.Println("Here")
+	} else {
+		binary.Write(conn, binary.BigEndian, offset)
 	}
 }
 
 func (b *Broker) HandleNewConn(conn net.Conn) {
 	slog.Info("new connection established")
+	buf := make([]byte, 1024)
+
+	n, err := conn.Read(buf)
+	if err != nil {
+		slog.Error("ERROR recieving new Consumer ID", "err", err)
+	}
+
+	b.SendConsumerOffset(conn, buf[:n])
+
 	var reqLength int32
 	var req models.BrokerRequest
 	for {
@@ -87,7 +120,6 @@ func (b *Broker) HandleNewConn(conn net.Conn) {
 			//TODO handle consume
 			slog.Info("new consumer request recieved!", "req", req)
 			offset := binary.BigEndian.Uint64(req.Payload)
-			fmt.Println(offset)
 			consumedMessages := b.AOL[offset:]
 			bytes, err := json.Marshal(consumedMessages)
 			if err != nil {
