@@ -8,18 +8,21 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"os"
 )
 
 type Broker struct {
-	AOL [][]byte
+	AOL             [][]byte
+	ConsumerOffsets map[net.Conn]int64
 }
 
 func main() {
-	b := Broker{AOL: [][]byte{}}
+	b := Broker{AOL: [][]byte{}, ConsumerOffsets: make(map[net.Conn]int64)}
 	b.StartBroker()
 }
 
 func (b *Broker) StartBroker() {
+	b.RebuildMemory()
 	ln, err := net.Listen("tcp", ":8080")
 	if err != nil {
 		slog.Error("ERR starting broker server", "err", err)
@@ -34,6 +37,25 @@ func (b *Broker) StartBroker() {
 		}
 
 		go b.HandleNewConn(conn)
+	}
+}
+
+func (b *Broker) RebuildMemory() {
+	logContent, err := os.ReadFile("log.txt")
+	if err != nil {
+		slog.Error("ERROR reading log file for rebuild process", "err", err)
+	}
+
+	messageStart := 0
+	for i, v := range logContent {
+		if v == '\n' {
+			b.AOL = append(b.AOL, logContent[messageStart:i])
+			messageStart = i + 1
+		}
+	}
+
+	for _, v := range b.AOL {
+		fmt.Println(string(v))
 	}
 }
 
@@ -60,10 +82,7 @@ func (b *Broker) HandleNewConn(conn net.Conn) {
 
 		switch req.RequestType {
 		case models.Produce:
-			//TODO handle produce
-			slog.Info("new producer message recieved!", "msg", string(req.Payload))
-			b.AOL = append(b.AOL, req.Payload) //append new producer message to AOL
-			//TODO maybe give an ACK to producer
+			b.HandleProduceRequest(req)
 		case models.Consume:
 			//TODO handle consume
 			slog.Info("new consumer request recieved!", "req", req)
@@ -80,5 +99,28 @@ func (b *Broker) HandleNewConn(conn net.Conn) {
 			conn.Write(bytes)
 		}
 	}
+}
 
+func (b *Broker) HandleProduceRequest(req models.BrokerRequest) {
+	slog.Info("new producer message recieved!", "msg", string(req.Payload))
+
+	b.AppendToLog(req.Payload)
+	b.AppendToMemory(req.Payload)
+	//TODO maybe give an ACK to producer
+}
+
+func (b *Broker) AppendToLog(message []byte) {
+	file, err := os.OpenFile("log.txt", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+	if err != nil {
+		slog.Error("ERROR interacting with log file", "err", err)
+	}
+	defer file.Close()
+
+	newLogAppend := append(message, '\n')
+
+	file.Write(newLogAppend)
+}
+
+func (b *Broker) AppendToMemory(message []byte) {
+	b.AOL = append(b.AOL, message) //append new producer message to AOL
 }
