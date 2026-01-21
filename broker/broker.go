@@ -73,11 +73,9 @@ func (b *Broker) RebuildMemory() {
 
 func (b *Broker) SendConsumerOffset(conn net.Conn, bytes []byte) {
 	consumerID := string(bytes)
-	fmt.Println(consumerID)
 	offset, ok := b.ConsumerOffsets[consumerID]
 	if !ok {
 		binary.Write(conn, binary.BigEndian, int32(0))
-		fmt.Println("Here")
 	} else {
 		binary.Write(conn, binary.BigEndian, offset)
 	}
@@ -89,10 +87,18 @@ func (b *Broker) HandleNewConn(conn net.Conn) {
 
 	n, err := conn.Read(buf)
 	if err != nil {
-		slog.Error("ERROR recieving new Consumer ID", "err", err)
+		slog.Error("ERROR", "err", err)
 	}
 
-	b.SendConsumerOffset(conn, buf[:n])
+	fmt.Println("identity: ", string(buf[:n]))
+	if string(buf[:n]) != "p" {
+		n, err := conn.Read(buf)
+		if err != nil {
+			slog.Error("ERROR recieving new Consumer ID", "err", err)
+		}
+
+		b.SendConsumerOffset(conn, buf[:n])
+	}
 
 	var reqLength int32
 	var req models.BrokerRequest
@@ -118,19 +124,41 @@ func (b *Broker) HandleNewConn(conn net.Conn) {
 			b.HandleProduceRequest(req)
 		case models.Consume:
 			//TODO handle consume
-			slog.Info("new consumer request recieved!", "req", req)
-			offset := binary.BigEndian.Uint64(req.Payload)
-			consumedMessages := b.AOL[offset:]
-			bytes, err := json.Marshal(consumedMessages)
-			if err != nil {
-				//TODO error handling
-			}
-
-			byteLen := int32(len(bytes))
-			binary.Write(conn, binary.BigEndian, byteLen)
-			conn.Write(bytes)
+			b.HandleConsumeRequest(conn, req)
 		}
 	}
+}
+
+func (b *Broker) HandleConsumeRequest(conn net.Conn, req models.BrokerRequest) {
+	slog.Info("new consumer request recieved!", "req", req)
+
+	offset := binary.BigEndian.Uint64(req.Payload)
+	consumedMessages := b.AOL[offset:]
+
+	resp := models.ConsumeResponse{Messages: consumedMessages, LastMessageOffset: int32(len(b.AOL) - 1)}
+	bytes, _ := json.Marshal(resp)
+
+	byteLen := int32(len(bytes))
+	binary.Write(conn, binary.BigEndian, byteLen)
+	conn.Write(bytes)
+
+	var newConsumerOffset int32
+	binary.Read(conn, binary.BigEndian, &newConsumerOffset)
+	b.CommitNewOffset(req, newConsumerOffset)
+}
+
+func (b *Broker) CommitNewOffset(req models.BrokerRequest, newOffset int32) {
+	b.ConsumerOffsets[req.ConsumerID] = newOffset //in memory
+
+	file, err := os.OpenFile("offsets.txt", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+	if err != nil {
+		slog.Error("ERROR interacting with log file", "err", err)
+	}
+	defer file.Close()
+
+	consumerPair, _ := json.Marshal(models.ConsumerOffsetPair{ConsumerID: req.ConsumerID, Offset: newOffset})
+	newOffsetsAppend := append(consumerPair, '\n')
+	file.Write(newOffsetsAppend)
 }
 
 func (b *Broker) HandleProduceRequest(req models.BrokerRequest) {

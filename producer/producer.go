@@ -23,7 +23,12 @@ func main() {
 		}
 	}()
 
+	DeclareProducer(conn)
 	SendProducerMessages(conn)
+}
+
+func DeclareProducer(conn net.Conn) {
+	conn.Write([]byte("p"))
 }
 
 func SendProducerMessages(conn net.Conn) {
@@ -37,7 +42,7 @@ func SendProducerMessages(conn net.Conn) {
 			//TODO error handling
 		}
 
-		//prefix with byte length before sending conume request
+		//prefix with byte length before sending consume request
 		byteLen := int32(len(bytes))
 		binary.Write(conn, binary.BigEndian, byteLen)
 
