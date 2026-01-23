@@ -4,6 +4,7 @@ import (
 	"Kafka_Practice/models"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -21,6 +22,9 @@ func main() {
 }
 
 func (b *Broker) StartBroker() {
+	hostname, _ := os.Hostname()
+	fmt.Println("Hostname:", hostname)
+
 	b.RebuildMemory()
 	ln, err := net.Listen("tcp", ":8080")
 	if err != nil {
