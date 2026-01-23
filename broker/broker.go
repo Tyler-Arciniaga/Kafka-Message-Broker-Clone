@@ -4,7 +4,6 @@ import (
 	"Kafka_Practice/models"
 	"encoding/binary"
 	"encoding/json"
-	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -33,7 +32,7 @@ func (b *Broker) StartBroker() {
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
-			//TODO error handling here
+			slog.Error("ERROR establishing connection with new client", "err", err)
 		}
 
 		go b.HandleNewConn(conn)
@@ -41,6 +40,8 @@ func (b *Broker) StartBroker() {
 }
 
 func (b *Broker) RebuildMemory() {
+	slog.Info("Rebuilding memory from disk files")
+
 	logContent, err := os.ReadFile("log.txt")
 	if err != nil {
 		slog.Error("ERROR reading log file for rebuild process, file may not exist yet", "err", err)
@@ -71,8 +72,7 @@ func (b *Broker) RebuildMemory() {
 
 }
 
-func (b *Broker) SendConsumerOffset(conn net.Conn, bytes []byte) {
-	consumerID := string(bytes)
+func (b *Broker) SendConsumerOffset(conn net.Conn, consumerID string) {
 	offset, ok := b.ConsumerOffsets[consumerID]
 	if !ok {
 		binary.Write(conn, binary.BigEndian, int32(0))
@@ -83,24 +83,24 @@ func (b *Broker) SendConsumerOffset(conn net.Conn, bytes []byte) {
 
 func (b *Broker) HandleNewConn(conn net.Conn) {
 	slog.Info("new connection established")
-	buf := make([]byte, 1024)
-
-	n, err := conn.Read(buf)
-	if err != nil {
-		slog.Error("ERROR", "err", err)
-	}
-
-	fmt.Println("identity: ", string(buf[:n]))
-	if string(buf[:n]) != "p" {
-		n, err := conn.Read(buf)
-		if err != nil {
-			slog.Error("ERROR recieving new Consumer ID", "err", err)
-		}
-
-		b.SendConsumerOffset(conn, buf[:n])
-	}
 
 	var reqLength int32
+	binary.Read(conn, binary.BigEndian, &reqLength)
+	buf := make([]byte, reqLength)
+
+	io.ReadFull(conn, buf)
+
+	var regReq models.RegisterRequest
+	json.Unmarshal(buf, &regReq)
+
+	if regReq.ClientType == models.Consumer {
+		consumerID, ok := regReq.Payload.(string)
+		if !ok {
+			slog.Error("ERROR consumer registration request did not properly specify consumer ID")
+		}
+		b.SendConsumerOffset(conn, consumerID)
+	}
+
 	var req models.BrokerRequest
 	for {
 		err := binary.Read(conn, binary.BigEndian, &reqLength)
@@ -166,7 +166,9 @@ func (b *Broker) HandleProduceRequest(req models.BrokerRequest) {
 
 	b.AppendToLog(req.Payload)
 	b.AppendToMemory(req.Payload)
-	//TODO maybe give an ACK to producer
+
+	//send to followers
+
 }
 
 func (b *Broker) AppendToLog(message []byte) {

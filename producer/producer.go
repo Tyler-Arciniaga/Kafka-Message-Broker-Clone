@@ -10,7 +10,14 @@ import (
 	"os"
 )
 
+type Producer struct{}
+
 func main() {
+	p := Producer{}
+	p.StartProducer()
+}
+
+func (p Producer) StartProducer() {
 	conn, err := net.Dial("tcp", ":8080")
 	if err != nil {
 		slog.Error("ERROR connecting to broker server", "err", err)
@@ -19,19 +26,26 @@ func main() {
 	slog.Info("new producer has connected to message broker")
 	defer func() {
 		if v := recover(); v != nil {
-			CleanUpProducer(conn)
+			p.CleanUpProducer(conn)
 		}
 	}()
 
-	DeclareProducer(conn)
-	SendProducerMessages(conn)
+	p.DeclareProducer(conn)
+	p.SendProducerMessages(conn)
 }
 
-func DeclareProducer(conn net.Conn) {
-	conn.Write([]byte("p"))
+func (p Producer) DeclareProducer(conn net.Conn) {
+	regRequest := models.RegisterRequest{ClientType: models.Producer}
+	bytes, err := json.Marshal(regRequest)
+	if err != nil {
+		slog.Error("ERROR marshalling registration request", "err", err)
+	}
+
+	binary.Write(conn, binary.BigEndian, int32(len(bytes)))
+	conn.Write(bytes)
 }
 
-func SendProducerMessages(conn net.Conn) {
+func (p Producer) SendProducerMessages(conn net.Conn) {
 	scanner := bufio.NewScanner(os.Stdin)
 	for scanner.Scan() {
 		line := scanner.Bytes()
@@ -50,6 +64,6 @@ func SendProducerMessages(conn net.Conn) {
 	}
 }
 
-func CleanUpProducer(conn net.Conn) {
+func (p Producer) CleanUpProducer(conn net.Conn) {
 	conn.Close()
 }

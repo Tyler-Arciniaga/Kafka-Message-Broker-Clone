@@ -1,3 +1,2 @@
-{"ConsumerID":"Consumer1","Offset":10}
-{"ConsumerID":"Consumer1","Offset":13}
-{"ConsumerID":"Consumer1","Offset":16}
+{"ConsumerID":"Consumer1","Offset":20}
+{"ConsumerID":"Consumer1","Offset":26}

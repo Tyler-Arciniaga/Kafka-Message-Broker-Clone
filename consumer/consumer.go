@@ -11,7 +11,6 @@ import (
 	"net"
 	"os"
 	"strconv"
-	"time"
 )
 
 type Consumer struct {
@@ -40,20 +39,27 @@ func (c *Consumer) Start() {
 	}()
 
 	c.DeclareConsumer()
-	time.Sleep(1 * time.Second)
-	c.FetchConsumerOffset(conn)
+	//time.Sleep(1 * time.Second)
+
 	c.SendConsumerRequest(conn)
 }
 
 func (c *Consumer) DeclareConsumer() {
-	c.Conn.Write([]byte("c"))
+	regRequest := models.RegisterRequest{ClientType: models.Consumer, Payload: c.ID}
+	bytes, err := json.Marshal(regRequest)
+	if err != nil {
+		slog.Error("ERROR marshalling registration request", "err", err)
+	}
+
+	binary.Write(c.Conn, binary.BigEndian, int32(len(bytes)))
+	c.Conn.Write(bytes)
+
+	c.RecieveConsumerOffset()
 }
 
-func (c *Consumer) FetchConsumerOffset(conn net.Conn) {
-	conn.Write([]byte(c.ID)) // hard coded consumer ID for development purposes
-
+func (c *Consumer) RecieveConsumerOffset() {
 	var consumerOffset int32
-	err := binary.Read(conn, binary.BigEndian, &consumerOffset)
+	err := binary.Read(c.Conn, binary.BigEndian, &consumerOffset)
 	if err != nil {
 		slog.Error("ERROR recieving consumer offset from message broker", "err", err)
 	}
